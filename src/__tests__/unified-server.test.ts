@@ -31,10 +31,10 @@ describe("Unified server — tool registration", () => {
     expect(new Set(names).size).toBe(46);
   });
 
-  it("registers exactly 55 tools with mutative ops", () => {
+  it("registers exactly 58 tools with mutative ops", () => {
     const names = allSchemasWithMutative.map((s) => s.name);
-    expect(names).toHaveLength(55);
-    expect(new Set(names).size).toBe(55);
+    expect(names).toHaveLength(58);
+    expect(new Set(names).size).toBe(58);
   });
 
   it("includes plex core tools", () => {

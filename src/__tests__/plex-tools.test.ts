@@ -7,6 +7,10 @@ import { SUMMARY_PREVIEW_LENGTH, DEFAULT_LIMITS } from "../plex/constants.js";
 function createMockClient() {
   return {
     makeRequest: vi.fn(),
+    makeCloudRequest: vi.fn(),
+    markAsWatched: vi.fn(),
+    markAsUnwatched: vi.fn(),
+    rateMedia: vi.fn(),
     getPlexTypeId: vi.fn((type: string) => {
       const ids: Record<string, number> = { movie: 1, show: 2, episode: 4 };
       return ids[type] || 1;
@@ -151,17 +155,105 @@ describe("PlexTools", () => {
   });
 
   describe("getWatchlist", () => {
-    it("truncates summaries", async () => {
-      (client.makeRequest as ReturnType<typeof vi.fn>).mockResolvedValue({
+    it("reads the account watchlist from Plex Discover and truncates summaries", async () => {
+      (client.makeCloudRequest as ReturnType<typeof vi.fn>).mockResolvedValue({
         MediaContainer: {
           Metadata: [
-            { ratingKey: "1", title: "Watchlist Item", type: "movie", year: 2024, summary: LONG_SUMMARY, addedAt: 1000 },
+            { ratingKey: "global-1", guid: "plex://movie/global-1", title: "Watchlist Item", type: "movie", year: 2024, summary: LONG_SUMMARY, watchlistedAt: 1000 },
           ],
         },
       });
 
       const result = parseResponse(await tools.getWatchlist());
       expect(result.watchlist[0].summary.length).toBeLessThanOrEqual(SUMMARY_PREVIEW_LENGTH + 3);
+      expect(client.makeCloudRequest).toHaveBeenCalledWith(
+        "discover",
+        "/library/sections/watchlist/all",
+        { includeCollections: 1, includeExternalMedia: 1 },
+        "GET"
+      );
+      expect(client.makeRequest).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("account and playback actions", () => {
+    const ORIGINAL_MUTATIVE_ENV = process.env.PLEX_ENABLE_MUTATIVE_OPS;
+
+    beforeEach(() => {
+      process.env.PLEX_ENABLE_MUTATIVE_OPS = "true";
+    });
+
+    afterEach(() => {
+      if (ORIGINAL_MUTATIVE_ENV === undefined) {
+        delete process.env.PLEX_ENABLE_MUTATIVE_OPS;
+      } else {
+        process.env.PLEX_ENABLE_MUTATIVE_OPS = ORIGINAL_MUTATIVE_ENV;
+      }
+    });
+
+    it("adds a local item to the account watchlist with its Plex GUID suffix", async () => {
+      (client.makeRequest as ReturnType<typeof vi.fn>).mockResolvedValue({
+        MediaContainer: { Metadata: [{ guid: "plex://movie/abc123" }] },
+      });
+      (client.makeCloudRequest as ReturnType<typeof vi.fn>).mockResolvedValue({});
+
+      const result = parseResponse(await tools.addToWatchlist("42"));
+
+      expect(client.makeCloudRequest).toHaveBeenCalledWith(
+        "discover",
+        "/actions/addToWatchlist",
+        { ratingKey: "abc123" },
+        "PUT"
+      );
+      expect(result).toMatchObject({ updated: true, ratingKey: "42", plexGuid: "plex://movie/abc123" });
+    });
+
+    it("removes a local item from the account watchlist with its Plex GUID suffix", async () => {
+      (client.makeRequest as ReturnType<typeof vi.fn>).mockResolvedValue({
+        MediaContainer: { Metadata: [{ guid: "plex://movie/abc123" }] },
+      });
+      (client.makeCloudRequest as ReturnType<typeof vi.fn>).mockResolvedValue({});
+
+      await tools.removeFromWatchlist("42");
+
+      expect(client.makeCloudRequest).toHaveBeenCalledWith(
+        "discover",
+        "/actions/removeFromWatchlist",
+        { ratingKey: "abc123" },
+        "PUT"
+      );
+    });
+
+    it("rejects watchlist changes for unmatched legacy metadata", async () => {
+      (client.makeRequest as ReturnType<typeof vi.fn>).mockResolvedValue({
+        MediaContainer: { Metadata: [{ guid: "imdb://tt1234567" }] },
+      });
+
+      await expect(tools.addToWatchlist("42")).rejects.toThrow(/Plex Movie or Plex TV Series agent/i);
+      expect(client.makeCloudRequest).not.toHaveBeenCalled();
+    });
+
+    it("marks media watched through the dedicated client operation", async () => {
+      const result = parseResponse(await tools.markWatched("42"));
+      expect(client.markAsWatched).toHaveBeenCalledWith("42");
+      expect(result).toMatchObject({ updated: true, watched: true, ratingKey: "42" });
+    });
+
+    it("marks media unwatched through the dedicated client operation", async () => {
+      const result = parseResponse(await tools.markUnwatched("42"));
+      expect(client.markAsUnwatched).toHaveBeenCalledWith("42");
+      expect(result).toMatchObject({ updated: true, watched: false, ratingKey: "42" });
+    });
+
+    it("rates media from 0 to 10", async () => {
+      const result = parseResponse(await tools.rateMedia("42", 8.5));
+      expect(client.rateMedia).toHaveBeenCalledWith("42", 8.5);
+      expect(result).toMatchObject({ updated: true, ratingKey: "42", rating: 8.5 });
+    });
+
+    it("rejects ratings outside the Plex 0-10 range", async () => {
+      await expect(tools.rateMedia("42", 10.1)).rejects.toThrow(/between 0 and 10/i);
+      expect(client.rateMedia).not.toHaveBeenCalled();
     });
   });
 
