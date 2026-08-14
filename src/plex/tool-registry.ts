@@ -260,5 +260,17 @@ export function createPlexToolRegistry(tools: PlexTools, options: ToolRegistryOp
     tools.removeFromWatchlist(args.ratingKey as string)
   ));
 
+  registry.register("mark_watched", guardMutativeOp((args) =>
+    tools.markWatched(args.ratingKey as string)
+  ));
+
+  registry.register("mark_unwatched", guardMutativeOp((args) =>
+    tools.markUnwatched(args.ratingKey as string)
+  ));
+
+  registry.register("rate_media", guardMutativeOp((args) =>
+    tools.rateMedia(args.ratingKey as string, args.rating as number)
+  ));
+
   return registry;
 }

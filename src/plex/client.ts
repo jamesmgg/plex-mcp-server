@@ -11,10 +11,21 @@ import { PlexAPIClient } from "../trakt/sync.js";
 import { PlexMovie, PlexEpisode, PlexWatchSession } from "../trakt/mapper.js";
 import { validatePlexId } from "../shared/utils.js";
 
+export type PlexCloudService = "discover" | "metadata";
+
+const PLEX_CLOUD_BASE_URLS: Record<PlexCloudService, string> = {
+  discover: "https://discover.provider.plex.tv",
+  metadata: "https://metadata.provider.plex.tv",
+};
+
 export class PlexClient implements PlexAPIClient {
   constructor(private config: PlexConfig) {
     // Strip trailing slashes to prevent double-slash in URLs
-    this.config = { ...config, baseUrl: config.baseUrl.replace(/\/+$/, "") };
+    this.config = {
+      ...config,
+      baseUrl: config.baseUrl.replace(/\/+$/, ""),
+      clientIdentifier: config.clientIdentifier || "plex-mcp-server",
+    };
   }
 
   async makeRequest(endpoint: string, params: Record<string, string | number> = {}, method: string = "GET"): Promise<Record<string, unknown>> {
@@ -23,6 +34,28 @@ export class PlexClient implements PlexAPIClient {
       method,
       headers: {
         "X-Plex-Token": this.config.token,
+        Accept: "application/json",
+      },
+      params,
+    };
+
+    const response = await axios(url, axiosConfig);
+    return response.data;
+  }
+
+  async makeCloudRequest(
+    service: PlexCloudService,
+    endpoint: string,
+    params: Record<string, string | number> = {},
+    method: string = "GET"
+  ): Promise<Record<string, unknown>> {
+    const url = `${PLEX_CLOUD_BASE_URLS[service]}${endpoint}`;
+    const axiosConfig: AxiosRequestConfig = {
+      method,
+      headers: {
+        "X-Plex-Token": this.config.token,
+        "X-Plex-Client-Identifier": this.config.clientIdentifier,
+        "X-Plex-Product": "plex-mcp-server",
         Accept: "application/json",
       },
       params,
@@ -173,6 +206,23 @@ export class PlexClient implements PlexAPIClient {
       key: ratingKey,
       identifier: "com.plexapp.plugins.library",
     });
+  }
+
+  async markAsUnwatched(ratingKey: string): Promise<void> {
+    validatePlexId(ratingKey, "ratingKey");
+    await this.makeRequest("/:/unscrobble", {
+      key: ratingKey,
+      identifier: "com.plexapp.plugins.library",
+    });
+  }
+
+  async rateMedia(ratingKey: string, rating: number): Promise<void> {
+    validatePlexId(ratingKey, "ratingKey");
+    await this.makeRequest("/:/rate", {
+      key: ratingKey,
+      identifier: "com.plexapp.plugins.library",
+      rating,
+    }, "PUT");
   }
 
   async updateProgress(ratingKey: string, progress: number, userId?: number): Promise<void> {
